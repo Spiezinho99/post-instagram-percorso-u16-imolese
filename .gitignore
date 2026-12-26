@@ -1,0 +1,9 @@
+# Repository pubblico: foto e video mostrano ragazzi minorenni
+*.mp4
+*.mov
+*.jpg
+*.jpeg
+*.png
+*.zip
+.env*
+.DS_Store
