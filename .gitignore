@@ -7,3 +7,7 @@
 *.zip
 .env*
 .DS_Store
+
+# Diario del paper trading: il repository è pubblico
+trading/diario/
+__pycache__/

@@ -1,0 +1,22 @@
+{
+  "CSSPX.MI": ["ETF S&P 500", "azionario USA"],
+  "EQQQ.MI": ["ETF Nasdaq 100", "azionario USA"],
+  "SWDA.MI": ["ETF azionario mondiale", "azionario mondo"],
+  "EXSA.DE": ["ETF STOXX Europe 600", "azionario Europa"],
+  "CSMIB.MI": ["ETF FTSE MIB", "azionario Italia"],
+  "EIMI.MI": ["ETF mercati emergenti", "azionario emergenti"],
+  "SGLD.MI": ["ETC oro fisico", "oro"],
+  "ENI.MI": ["Eni", "energia"],
+  "ENEL.MI": ["Enel", "utility"],
+  "TRN.MI": ["Terna", "utility"],
+  "ISP.MI": ["Intesa Sanpaolo", "banche"],
+  "UCG.MI": ["UniCredit", "banche"],
+  "G.MI": ["Generali", "assicurazioni"],
+  "LDO.MI": ["Leonardo", "difesa"],
+  "PRY.MI": ["Prysmian", "industria"],
+  "RACE.MI": ["Ferrari", "auto"],
+  "STMMI.MI": ["STMicroelectronics", "semiconduttori"],
+  "ASML.AS": ["ASML", "semiconduttori"],
+  "SAP.DE": ["SAP", "software"],
+  "MC.PA": ["LVMH", "lusso"]
+}
