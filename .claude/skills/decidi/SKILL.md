@@ -1,6 +1,6 @@
 ---
 name: decidi
-description: Il titolare registra la propria decisione, per esempio /decidi P1 oppure /decidi chiudi ENI.MI.
+description: Il titolare registra la propria decisione, per esempio /decidi P1 oppure /decidi chiudi EURUSD=X.
 disable-model-invocation: true
 ---
 

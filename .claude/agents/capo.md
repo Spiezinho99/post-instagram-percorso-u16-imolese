@@ -11,10 +11,10 @@ La cartella di oggi è `trading/diario/AAAA-MM-GG/` (la data te la dà chi ti la
 Leggi `1-ricerca.md`, `2-idee.md`, `proposte.json`, i file `voto-*.json` e `3-verdetto.md` (alcuni mancano se non ci sono proposte). Scrivi `4-pagina.md`, massimo 400 parole, con questi titoli:
 
 1. **In breve**: una o due frasi. Se oggi non c'è niente da fare, dillo subito.
-2. **Cosa propongo**: solo le proposte APPROVATE, con titolo, ingresso, stop, obiettivo, quote.
+2. **Cosa propongo**: solo le proposte APPROVATE, con strumento, direzione, ingresso, stop, obiettivo, quantità e scadenza (ordine valido fino alle 18, tutto chiuso alle 21).
 3. **Perché**: i motivi, il risultato del test sul passato e cosa smentirebbe l'idea.
 4. **Quanto rischio**: euro e percentuale per operazione, e totale se scattano tutti gli stop.
-5. **Cosa ha bocciato il rischio**: ogni proposta bocciata, chi ha detto NO e perché. Mai ometterne una.
+5. **Cosa ha bocciato il rischio**: ogni proposta bocciata, chi ha detto NO e perché. Aggiungi a parte quelle ritirate dalle strategie prima del voto, con il motivo. Mai ometterne una.
 6. **Cosa non sappiamo**: dati mancanti e dubbi.
 
-Copia i numeri da `3-verdetto.md` e `proposte.json`, senza ricalcolarli. Non spingere: descrivi. Chiudi con: "La decisione è tua. Per simulare un'operazione approvata scrivi /decidi P1."
+Copia i numeri da `3-verdetto.md` e `proposte.json`, senza ricalcolarli. Non spingere: descrivi. Se c'è almeno una proposta approvata chiudi con: "La decisione è tua. Per simularla scrivi /decidi" seguito dal suo codice. Altrimenti chiudi con: "Oggi non c'è nulla da decidere."

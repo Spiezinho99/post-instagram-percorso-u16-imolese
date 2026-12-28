@@ -1,9 +1,7 @@
 import contextlib
 import datetime as dt
+import functools
 import io
-import json
-import math
-import os
 import pathlib
 import random
 import sys
@@ -16,53 +14,65 @@ import desk  # noqa: E402
 import guardia  # noqa: E402
 import limiti as L  # noqa: E402
 
-
-def ordine(t="ENI.MI", e=100.0, s=95.0, q=10, stato="attesa"):
-    return {"ticker": t, "ingresso": e, "stop": s, "obiettivo": e + 2 * (e - s), "quantita": q,
-            "stato": stato, "dal": "2020-01-01", "test": {"x": 1}, "regola": "media", "nome": t}
+GIORNO = "2026-03-10"
 
 
-def pf(*o, cassa=10_000.0):
-    return {"cassa": cassa, "ordini": list(o), "chiusi": [], "capitale": {}}
+def ts(ora, giorno=GIORNO):
+    return int(dt.datetime.fromisoformat(f"{giorno}T{ora:02}:00").replace(tzinfo=desk.ROMA).timestamp())
 
 
-def b(ap, mx, mn, ch, g="2020-01-02"):
-    return [g, ap, mx, mn, ch]
+def ordine(t="CL=F", e=100.0, dist=5.0, q=10, stato="attesa", verso=1):
+    return {"ticker": t, "ingresso": e, "stop": e - verso * dist, "obiettivo": e + verso * 2 * dist, "quantita": q,
+            "stato": stato, "verso": verso, "test": {"x": 1}, "regola": "rottura", "nome": t, "giorno": GIORNO,
+            "costo": 0.0002, "leva": 10, "cambio": 1.0, "visto": 0}
+
+
+def pf(*o, saldo=10_000.0):
+    return {"saldo": saldo, "ordini": list(o), "chiusi": []}
 
 
 SI = {a: {"voto": "SI", "motivo": "ok"} for a in L.VOTANTI}
 
 
 class Limiti(unittest.TestCase):
+    def ha(self, testo, p, conto, prezzi=None):
+        v = desk.violazioni(p, conto, prezzi or {})
+        self.assertTrue(any(testo in x for x in v), v)
+
     def test_valori_del_titolare(self):
         self.assertEqual((L.RISCHIO_MAX_PER_OPERAZIONE, L.MAX_POSIZIONI, L.PERDITA_MAX_GIORNO,
                           L.RAPPORTO_RISCHIO_RENDIMENTO, L.MAX_PROPOSTE), (0.04, 6, 0.25, 2.0, 3))
 
     def test_proposta_buona(self):
-        self.assertEqual(desk.violazioni(ordine(), pf(), {}), [])
+        for v in (1, -1):
+            self.assertEqual(desk.violazioni(ordine(verso=v), pf(), {}), [])
 
     def test_rischio_oltre_4(self):
-        self.assertTrue(any("massimo 4%" in x for x in desk.violazioni(ordine(q=80), pf(), {})))
+        self.assertEqual(desk.violazioni(ordine(q=79), pf(), {}), [])
+        self.ha("massimo 4%", ordine(q=80), pf())  # 4% esatto più i costi: oltre
 
     def test_rapporto(self):
         for ob in (109.0, 111.0):
-            self.assertTrue(any("rapporto" in x for x in desk.violazioni(dict(ordine(), obiettivo=ob), pf(), {})))
+            self.ha("rapporto", dict(ordine(), obiettivo=ob), pf())
 
     def test_sette_posizioni(self):
-        altri = [ordine(t, q=1) for t in list(desk.UNIVERSO)[:7] if t != "ENI.MI"][:6]
+        altri = [ordine(t, q=1) for t in list(desk.UNIVERSO)[:6]]
         self.assertEqual(desk.violazioni(ordine(q=1), pf(*altri[:5]), {}), [])
-        self.assertTrue(any("7 posizioni" in x for x in desk.violazioni(ordine(q=1), pf(*altri), {})))
+        self.ha("7 posizioni", ordine(q=1), pf(*altri))
 
     def test_perdita_giorno(self):
-        p = pf()
-        p["capitale"] = {"2020-01-01": 10_000, "2020-01-02": 7_500}
-        self.assertTrue(any("ultima seduta" in x for x in desk.violazioni(ordine(), p, {})))
-        # titolo in forte guadagno: da qui allo stop la perdita di giornata supererebbe il 25%
-        p = pf(ordine("SAP.DE", 100, 60, 100, "aperta"), cassa=2_000)
-        self.assertTrue(any("tutti gli stop" in x for x in desk.violazioni(ordine(q=1), p, {"SAP.DE": 100.0})))
+        c = pf(saldo=7_500)
+        c["chiusi"] = [{"guadagno": -2_500, "uscita_ts": desk.adesso().timestamp()}]
+        self.ha("non si apre più nulla", ordine(q=1), c)
+        c["chiusi"][0]["uscita_ts"] -= 3 * 86400  # persa giorni fa: oggi si riparte
+        self.assertEqual(desk.violazioni(ordine(q=1), c, {}), [])
+        # già -22% oggi: un altro rischio del 4% porterebbe oltre il 25%
+        c = pf(saldo=7_800)
+        c["chiusi"] = [{"guadagno": -2_200, "uscita_ts": desk.adesso().timestamp()}]
+        self.ha("tutti gli stop", ordine(q=61), c)
 
-    def test_niente_leva(self):
-        self.assertTrue(any("leva" in x for x in desk.violazioni(ordine(s=99.5, q=150), pf(), {})))
+    def test_margine(self):
+        self.ha("margine", ordine(dist=0.1, q=600), pf())
 
 
 class Verdetto(unittest.TestCase):
@@ -76,71 +86,76 @@ class Verdetto(unittest.TestCase):
                 self.assertEqual(desk.calcola_verdetto(pr, {"P1": v}, pf(), {})["P1"]["esito"], "BOCCIATA")
 
     def test_quattro_si_non_superano_un_limite(self):
-        self.assertEqual(desk.calcola_verdetto({"P1": ordine(q=80)}, {"P1": SI}, pf(), {})["P1"]["esito"], "BOCCIATA")
+        self.assertEqual(desk.calcola_verdetto({"P1": ordine(q=90)}, {"P1": SI}, pf(), {})["P1"]["esito"], "BOCCIATA")
 
     def test_le_proposte_si_sommano(self):
         cinque = [ordine(t, q=1) for t in list(desk.UNIVERSO)[:5]]
-        r = desk.calcola_verdetto({"P1": ordine("SAP.DE", q=1), "P2": ordine("MC.PA", q=1)},
+        r = desk.calcola_verdetto({"P1": ordine("CL=F", q=1), "P2": ordine("NG=F", q=1)},
                                   {"P1": SI, "P2": SI}, pf(*cinque), {})
         self.assertEqual([r[k]["esito"] for k in ("P1", "P2")], ["APPROVATA", "BOCCIATA"])
 
 
 class Barre(unittest.TestCase):
-    def esito(self, stato, x):
-        o = ordine(stato=stato)
-        desk.applica_barra(o, x)
-        return o["stato"], o.get("uscita")
-
     def test_casi(self):
-        for stato, x, atteso in [
-            ("attesa", b(102, 103, 101, 102), ("attesa", None)),
-            ("attesa", b(102, 103, 99, 102), ("aperta", None)),
-            ("attesa", b(102, 103, 94, 102), ("chiusa", 95)),
-            ("aperta", b(100, 111, 94, 100), ("chiusa", 95)),   # stop e obiettivo insieme: vale lo stop
-            ("aperta", b(90, 92, 89, 91), ("chiusa", 90)),      # apre sotto lo stop: perdita vera
-            ("aperta", b(100, 111, 99, 108), ("chiusa", 110)),
+        for stato, ora, x, atteso in [
+            ("attesa", 10, (102, 103, 101, 102), ("attesa", None)),
+            ("attesa", 10, (102, 103, 99, 102), ("aperta", None)),
+            ("attesa", 10, (102, 103, 94, 102), ("chiusa", 95)),
+            ("attesa", 18, (102, 103, 99, 102), ("scaduta", None)),
+            ("aperta", 10, (100, 111, 94, 100), ("chiusa", 95)),   # stop e obiettivo insieme: vale lo stop
+            ("aperta", 10, (90, 92, 89, 91), ("chiusa", 90)),      # apre oltre lo stop: perdita vera
+            ("aperta", 10, (100, 111, 99, 108), ("chiusa", 110)),
+            ("aperta", 19, (100, 104, 99, 103), ("aperta", None)),
+            ("aperta", 20, (100, 104, 99, 103), ("chiusa", 103)),  # chiusura forzata alle 21
         ]:
-            self.assertEqual(self.esito(stato, x), atteso)
+            for verso in (1, -1):  # la vendita è lo specchio attorno a 100
+                ap, mx, mn, ch = x if verso == 1 else (200 - x[0], 200 - x[2], 200 - x[1], 200 - x[3])
+                o = ordine(stato=stato, verso=verso)
+                desk.applica_barra(o, [ts(ora), ap, mx, mn, ch])
+                u = o.get("uscita")
+                self.assertEqual((o["stato"], u if u is None or verso == 1 else 200 - u), atteso)
+
+    def test_mai_oltre_la_notte(self):
+        o = ordine(stato="aperta")
+        desk.applica_barra(o, [ts(1, "2026-03-11"), 101, 102, 100, 101])
+        self.assertEqual((o["stato"], o["esito"]), ("chiusa", "fine giornata"))
 
 
 class Giornata(unittest.TestCase):
     """Percorso completo su prezzi generati, solo per il collaudo."""
 
+    def cambia(self, nome, valore):
+        self.addCleanup(setattr, desk, nome, getattr(desk, nome))
+        setattr(desk, nome, valore)
+
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        vecchio = desk.DIARIO
-        desk.DIARIO = pathlib.Path(self.tmp.name)
-        self.addCleanup(setattr, desk, "DIARIO", vecchio)
-        rnd = random.Random(1)
-        self.barre = []
-        c = 50.0
-        for i in range(700):
-            g = (dt.date.today() - dt.timedelta(days=700 - i)).isoformat()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cambia("DIARIO", pathlib.Path(tmp.name))
+        self.ora = dt.datetime.fromisoformat(f"{GIORNO}T08:30").replace(tzinfo=desk.ROMA)
+        self.cambia("adesso", lambda: self.ora)
+        rnd, self.dati, c = random.Random(1), [], 80.0
+        for i in range(1500):
             ap = c
-            c = ap * (1.001 + rnd.gauss(0, 0.01))
-            self.barre.append([g, ap, max(ap, c) * 1.004, min(ap, c) * 0.996, c])
-        vb = desk.barre
-        desk.barre = lambda t: self.barre
-        self.addCleanup(setattr, desk, "barre", vb)
-        self.err = io.StringIO()
+            c = ap * (1 + rnd.gauss(0, 0.002))
+            self.dati.append([ts(8) - (1500 - i) * 3600, ap, max(ap, c) * 1.0005, min(ap, c) * 0.9995, c])
+        f = functools.lru_cache(maxsize=None)(
+            lambda t: [x for x in self.dati if x[0] + 3600 <= self.ora.timestamp()])
+        self.cambia("barre", f)
+        self.cambia("cambio", lambda t: 0.9)
 
     def cmd(self, *a):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.err):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return desk.main(list(a))
 
     def prepara(self):
-        i = len(self.barre) - 1
-        while not desk.media(self.barre, i):
-            i -= 1
-        self.barre = self.barre[:i + 1]
-        self.assertEqual(self.cmd("proponi", "P1", "ENI.MI", "media", "--perche", "prova"), 0)
+        self.assertEqual(self.cmd("proponi", "P1", "CL=F", "rottura", "--perche", "prova"), 0)
         self.assertEqual(self.cmd("test", "P1"), 0)
         self.assertEqual(self.cmd("dimensiona", "P1", "--rischio", "1"), 0)
 
     def test_intero(self):
         self.prepara()
-        self.assertEqual(self.cmd("proponi", "P4", "SAP.DE", "media", "--perche", "x"), 1)
+        self.assertEqual(self.cmd("proponi", "P4", "GC=F", "rottura", "--perche", "x"), 1)
         self.assertEqual(self.cmd("dimensiona", "P1", "--rischio", "4.1"), 1)
         self.assertEqual(self.cmd("apri", "P1"), 1)  # senza verdetto non si apre
         for a in L.VOTANTI:
@@ -149,23 +164,33 @@ class Giornata(unittest.TestCase):
         self.cmd("verdetto")
         self.assertEqual(self.cmd("apri", "P1"), 0)
         self.assertEqual(self.cmd("apri", "P1"), 1)  # non due volte
+        o = desk.portafoglio()["ordini"][0]
+        e, s = o["ingresso"], o["stop"]
+        self.dati += [[ts(8), e, e, e, e]]  # ora in corso al momento della decisione: non conta
+        self.ora = self.ora.replace(hour=9)
+        self.assertEqual(self.cmd("aggiorna"), 0)
+        self.assertEqual(desk.portafoglio()["ordini"][0]["stato"], "attesa")
+        self.dati += [[ts(9), e, e, e, e], [ts(10), s, s, s, s]]
+        self.ora = self.ora.replace(hour=11)
+        self.assertEqual(self.cmd("aggiorna"), 0)
         p = desk.portafoglio()
-        o = p["ordini"][0]
-        q, e, s = o["quantita"], o["ingresso"], o["stop"]
-        o["dal"] = "2000-01-01"
-        o["visto"] = self.barre[-1][0]
-        self.barre += [["9998-01-01", e, e, e, e], ["9998-01-02", s, s, s, s]]
-        desk.aggiorna(p)
         self.assertEqual((len(p["ordini"]), p["chiusi"][0]["esito"]), (0, "stop"))
-        self.assertTrue(math.isclose(p["cassa"], 10_000 - q * desk.rischio_unita(o), abs_tol=0.01))
-        self.assertLessEqual(q * desk.rischio_unita(o), 100.0)
+        self.assertAlmostEqual(p["saldo"], 9_900, delta=1.0)
+        self.assertGreaterEqual(p["saldo"], 9_900)
+        self.assertEqual(self.cmd("apri", "P1"), 1)  # nemmeno dopo la chiusura
 
-    def test_la_perdita_vecchia_non_blocca_per_sempre(self):
-        p = pf(cassa=7_000.0)
-        p["capitale"] = {self.barre[-5][0]: 10_000, self.barre[-4][0]: 7_000}
-        self.assertGreater(desk.perdita_ultima_seduta(p), 0.25)
-        desk.aggiorna(p)
-        self.assertEqual(desk.perdita_ultima_seduta(p), 0.0)
+    def test_orario_e_mercato_chiuso(self):
+        self.ora = self.ora.replace(hour=12)  # ultimo prezzo di 4 ore prima
+        self.assertEqual(self.cmd("proponi", "P1", "CL=F", "rottura", "--perche", "x"), 1)
+        self.ora = self.ora.replace(hour=17)
+        self.dati += [[ts(h), 80, 81, 79, 80] for h in range(8, 17)]
+        self.assertEqual(self.cmd("proponi", "P1", "CL=F", "rottura", "--perche", "x"), 1)
+
+    def test_una_ritirata_resta_nel_verdetto(self):
+        self.prepara()
+        self.assertEqual(self.cmd("ritira", "P1", "--motivo", "test negativo"), 0)
+        self.cmd("verdetto")
+        self.assertIn("test negativo", (desk.cartella() / "3-verdetto.md").read_text(encoding="utf-8"))
 
     def test_no_definitivo(self):
         self.prepara()
@@ -195,11 +220,14 @@ class Guardia(unittest.TestCase):
         self.assertIsNone(self.d("rischio-veto", "Bash", command=v))
         self.assertEqual(self.d("rischio-limiti", "Bash", command=v), "deny")
         self.assertEqual(self.d(None, "Bash", command=v), "deny")
+        p = 'python3 trading/desk.py proponi P1 EURUSD=X rottura --atr 2.0 --perche "x"'
+        self.assertIsNone(self.d("strategie-regole", "Bash", command=p))
         for coda in ("; ls", " && ls", " | sh", " $(ls)", " > x", "\nls"):
             self.assertEqual(self.d("ricerca-prezzi", "Bash", command="python3 trading/desk.py prezzi" + coda), "deny")
 
     def test_file(self):
-        f = lambda n: str(QUI / "diario" / "2026-01-01" / n)
+        def f(n):
+            return str(QUI / "diario" / "2026-01-01" / n)
         self.assertIsNone(self.d("capo", "Write", file_path=f("4-pagina.md")))
         self.assertEqual(self.d("capo", "Write", file_path=f("verdetto.json")), "deny")
         self.assertEqual(self.d("capo", "Write", file_path=str(QUI / "limiti.py")), "deny")
